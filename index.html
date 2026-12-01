@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تحويل PDF والصور إلى Word بنفس التنسيق</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1f4;--panel:#fff;--ink:#16202b;--mute:#5a6776;--line:#d3dae1;--accent:#0b6e6e;--on:#fff;--beam:#19c3b1;--warn:#a43d2a}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10161d;--panel:#18212b;--ink:#e8edf2;--mute:#97a4b2;--line:#2c3947;--accent:#2fb5a8;--on:#06201e;--beam:#3de0cc;--warn:#e58a77}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.7 "IBM Plex Sans Arabic",Tahoma,Arial,sans-serif}
+main{max-width:780px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:clamp(26px,5vw,38px);line-height:1.3;margin:0 0 8px}
+.lead{color:var(--mute);margin:0 0 26px;max-width:62ch}
+.bed{position:relative;overflow:hidden;border:2px dashed var(--line);border-radius:6px;background:var(--panel);padding:44px 20px;text-align:center;cursor:pointer}
+.bed:hover,.bed.over{border-color:var(--accent)}
+.bed strong{display:block;font-size:19px}.bed span{color:var(--mute);font-size:14px}
+.bed.busy::after{content:"";position:absolute;inset-inline:0;top:0;height:3px;background:var(--beam);box-shadow:0 0 18px 4px var(--beam);animation:sw 1.8s ease-in-out infinite alternate}
+@keyframes sw{to{top:calc(100% - 3px)}}
+@media (prefers-reduced-motion:reduce){.bed.busy::after{animation:none;top:50%}}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+ul{list-style:none;margin:16px 0 0;padding:0}
+li{display:flex;gap:10px;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:4px;background:var(--panel);margin-bottom:6px}
+li .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}li .s{color:var(--mute);font-size:13px}
+button{font:inherit;color:inherit}
+.x{background:none;border:0;cursor:pointer;color:var(--mute);font-size:20px;padding:0 8px}.x:hover{color:var(--warn)}
+.btn{background:var(--accent);color:var(--on);border:0;border-radius:4px;padding:12px 24px;font-weight:700;cursor:pointer;margin-top:18px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}.btn.alt{background:var(--panel);color:var(--ink);border:1px solid var(--line);margin-inline-start:8px}
+.bar{height:6px;background:var(--line);border-radius:3px;margin:18px 0 6px;overflow:hidden;display:none}.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+#status{color:var(--mute);font-size:14px;min-height:24px}#err{color:var(--warn);font-size:14px}
+.page{margin-top:18px;background:#fff;color:#111;border:1px solid var(--line);border-radius:4px;padding:28px 32px;font-family:Arial,Tahoma,sans-serif;line-height:1.9}
+.page h2{margin:.6em 0 .3em}.page p{margin:.4em 0}
+.page table{border-collapse:collapse;width:100%;margin:.6em 0}.page td{border:1px solid #999;padding:4px 8px}
+.pt{font-size:13px;color:var(--mute);margin:20px 0 -10px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>حوّل أي PDF أو صورة إلى Word بنفس التنسيق</h1>
+  <p class="lead">كل صفحة بتتقرأ بنموذج رؤية ذكي، وبيحافظ على العناوين والفقرات والجداول واتجاه النص. بعد ما يخلص بيتحمّل ملف Word تلقائيًا.</p>
+  <div class="bed" id="bed" tabindex="0" role="button" aria-label="اختيار ملفات">
+    <strong>اسحب الملفات هنا أو اضغط للاختيار</strong><span>PDF، PNG، JPG، WEBP</span>
+    <input type="file" id="pick" multiple accept=".pdf,image/*" hidden>
+  </div>
+  <ul id="list"></ul>
+  <label style="display:block;margin-top:18px">وضع القراءة
+    <select id="mode" style="font:inherit;padding:6px 10px;margin-inline-start:8px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px">
+      <option value="claude">دقة عالية (نموذج رؤية سحابي)</option>
+      <option value="free">محلي بدون إنترنت خارجي (Tesseract، دقة أقل)</option>
+    </select>
+  </label>
+  <button class="btn" id="go" disabled>ابدأ التحويل</button>
+  <div class="bar" id="bar"><i id="fill"></i></div>
+  <div id="status" aria-live="polite"></div><div id="err" role="alert"></div>
+  <section id="out" hidden>
+    <button class="btn" id="dl">تحميل ملف Word</button>
+    <div id="pages"></div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const bed = $('#bed'), pick = $('#pick'), list = $('#list'), go = $('#go');
+let files = [], pages = [], running = false;
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+const isImg = f => f.type.startsWith('image/');
+const kb = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+const setStatus = s => $('#status').textContent = s;
+const setBar = p => $('#fill').style.width = Math.min(100, Math.round(p * 100)) + '%';
+
+function renderList() {
+  list.innerHTML = '';
+  files.forEach((f, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="n"></span><span class="s"></span><button class="x" aria-label="حذف">×</button>';
+    li.querySelector('.n').textContent = f.name; li.querySelector('.s').textContent = kb(f.size);
+    li.querySelector('.x').onclick = () => { if (!running) { files.splice(i, 1); renderList(); } };
+    list.appendChild(li);
+  });
+  go.disabled = running || !files.length;
+}
+function addFiles(fl) {
+  for (const f of fl) if ((isPdf(f) || isImg(f)) && !files.some(x => x.name === f.name && x.size === f.size)) files.push(f);
+  renderList();
+}
+bed.onclick = () => pick.click();
+bed.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick.click(); } };
+pick.onchange = () => { addFiles(pick.files); pick.value = ''; };
+['dragenter', 'dragover'].forEach(t => bed.addEventListener(t, e => { e.preventDefault(); bed.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => bed.addEventListener(t, e => { e.preventDefault(); bed.classList.remove('over'); }));
+bed.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+window.addEventListener('dragover', e => e.preventDefault()); window.addEventListener('drop', e => e.preventDefault());
+
+const getPw = () => { let p = ''; try { p = localStorage.getItem('pw') || ''; } catch {} if (!p) { p = prompt('اكتب كلمة السر:') || ''; try { localStorage.setItem('pw', p); } catch {} } return p; };
+const clearPw = () => { try { localStorage.removeItem('pw'); } catch {} };
+
+// تصغير/تكبير لأقصى ضلع ~2200px وتحويل لـ JPEG
+function toJpeg(src, w, h) {
+  const k = 2200 / Math.max(w, h), cv = document.createElement('canvas');
+  cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+  const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height);
+  c.imageSmoothingQuality = 'high'; c.drawImage(src, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.9).split(',')[1];
+}
+const arTxt = t => { const l = [...t].filter(c => /\p{L}/u.test(c)); return l.length > 0 && l.filter(c => /[\u0600-\u06FF]/.test(c)).length / l.length > 0.4; };
+const loadTess = () => window.Tesseract ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'; s.onload = ok; s.onerror = () => no(new Error('تعذّر تحميل محرك الوضع المجاني')); document.head.appendChild(s); });
+let tw = null;
+const getTw = () => tw || (tw = loadTess().then(() => Tesseract.createWorker('ara+eng', 1, { langPath: 'https://tessdata.projectnaptha.com/4.0.0_best' })));
+async function freeOcr(b64) {
+  const w = await getTw(), { data } = await w.recognize('data:image/jpeg;base64,' + b64);
+  return data.text.split(/\n\s*\n/).map(b => b.split('\n').map(x => x.trim()).filter(Boolean).join(' ')).filter(Boolean)
+    .map(t => ({ type: 'paragraph', rtl: arTxt(t), runs: [{ text: t }] }));
+}
+async function transcribe(b64) {
+  for (let t = 0; t < 5; t++) {
+    const r = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': 'application/json', 'x-app-password': getPw() }, body: JSON.stringify({ image: b64 }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) return j.blocks;
+    if (r.status === 402) throw Object.assign(new Error('الرصيد خلص'), { credit: true });
+    if (r.status === 401) { clearPw(); throw new Error('كلمة السر غلط، أعد المحاولة'); }
+    if (r.status === 429 && t === 4) throw Object.assign(new Error('الحد المجاني خلص'), { credit: true });
+    if (![429, 502, 503, 504, 529].includes(r.status) || t === 4) throw new Error(j.error || 'خطأ ' + r.status);
+    await new Promise(s => setTimeout(s, (r.status === 429 ? 8000 : 1500) * (t + 1)));
+  }
+}
+
+async function run() {
+  running = true; pages = []; $('#err').textContent = ''; $('#out').hidden = true; $('#pages').innerHTML = '';
+  go.disabled = true; bed.classList.add('busy'); $('#bar').style.display = 'block'; setBar(0);
+  try {
+    if ($('#mode').value !== 'free') getPw();
+    const tasks = [];
+    for (const f of files) {
+      if (isPdf(f)) {
+        const pdf = await pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise;
+        for (let p = 1; p <= pdf.numPages; p++) tasks.push({ title: pdf.numPages > 1 || files.length > 1 ? `${f.name} — صفحة ${p}` : f.name, img: async () => {
+          const pg = await pdf.getPage(p), v1 = pg.getViewport({ scale: 1 }), sc = Math.min(4, 2200 / Math.max(v1.width, v1.height) * 1.0), vp = pg.getViewport({ scale: sc });
+          const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+          await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+          return toJpeg(cv, cv.width, cv.height);
+        } });
+      } else tasks.push({ title: f.name, img: async () => { const b = await createImageBitmap(f); return toJpeg(b, b.width, b.height); } });
+    }
+    pages = new Array(tasks.length); let done = 0, next = 0, useFree = $('#mode').value === 'free', fell = false;
+    await Promise.all([0, 1].map(async () => {
+      while (next < tasks.length) {
+        const i = next++, t = tasks[i];
+        try {
+          const img = await t.img();
+          if (!useFree) {
+            try { pages[i] = { title: t.title, blocks: await transcribe(img) }; }
+            catch (e) { if (!e.credit) throw e; useFree = fell = true; setStatus('الحد المجاني أو الرصيد خلص، بكمّل بالوضع المحلي…'); }
+          }
+          if (useFree && !pages[i]) pages[i] = { title: t.title, free: true, blocks: await freeOcr(img) };
+        }
+        catch (e) { if (/كلمة السر/.test(e.message)) throw e; pages[i] = { title: t.title, blocks: [{ type: 'paragraph', rtl: true, runs: [{ text: `[تعذّرت قراءة هذه الصفحة: ${e.message}]` }] }] }; }
+        setBar(++done / tasks.length); setStatus(`تمت قراءة ${done} من ${tasks.length} صفحة…`);
+      }
+    }));
+    renderPreview();
+    await download();
+    setStatus('تم التحويل، واتحمّل ملف Word تلقائيًا. لو ما نزلش اضغط "تحميل ملف Word".' + (pages.some(p => p.free) ? ' ملحوظة: الصفحات المعلّمة "وضع مجاني" دقتها أقل، فراجعها (والتنسيق فيها بسيط).' : ''));
+  } catch (e) { $('#err').textContent = e.message; setStatus(''); }
+  finally { if (tw) tw.then(w => w.terminate()).catch(() => {}); tw = null; running = false; bed.classList.remove('busy'); renderList(); }
+}
+go.onclick = run;
+
+function renderPreview() {
+  const box = $('#pages'); box.innerHTML = '';
+  pages.forEach(p => {
+    const h = document.createElement('div'); h.className = 'pt'; h.textContent = p.title + (p.free ? ' (وضع مجاني)' : ''); box.appendChild(h);
+    const d = document.createElement('div'); d.className = 'page';
+    p.blocks.forEach(b => {
+      let el;
+      if (b.type === 'table') {
+        el = document.createElement('table');
+        (b.rows || []).forEach(r => { const tr = el.insertRow(); r.forEach(c => tr.insertCell().textContent = c); });
+      } else {
+        el = document.createElement(b.type === 'heading' ? 'h2' : 'p');
+        (b.runs || []).forEach(r => { const s = document.createElement('span'); s.textContent = r.text; if (r.bold) s.style.fontWeight = 700; if (r.italic) s.style.fontStyle = 'italic'; if (r.underline) s.style.textDecoration = 'underline'; el.appendChild(s); });
+        if (b.type === 'list_item') el.style.paddingInlineStart = '1.2em';
+        el.style.textAlign = ({ center: 'center', justify: 'justify', end: 'end' })[b.align] || 'start';
+      }
+      el.dir = b.rtl ? 'rtl' : 'ltr'; d.appendChild(el);
+    });
+    box.appendChild(d);
+  });
+  $('#out').hidden = false;
+}
+
+async function buildDocx() {
+  const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, HeadingLevel, AlignmentType, PageBreak, LevelFormat } = docx;
+  const AL = { center: AlignmentType.CENTER, end: AlignmentType.END, justify: AlignmentType.JUSTIFIED };
+  const HL = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3];
+  const kids = [];
+  pages.forEach((p, i) => {
+    if (i) kids.push(new Paragraph({ children: [new PageBreak()] }));
+    p.blocks.forEach(b => {
+      const rtl = !!b.rtl;
+      if (b.type === 'table' && b.rows?.length) {
+        const cols = Math.max(...b.rows.map(r => r.length)), w = Math.floor(9026 / cols);
+        kids.push(new Table({ width: { size: w * cols, type: WidthType.DXA }, columnWidths: Array(cols).fill(w), visuallyRightToLeft: rtl,
+          rows: b.rows.map(r => new TableRow({ children: Array.from({ length: cols }, (_, c) => new TableCell({ width: { size: w, type: WidthType.DXA },
+            children: [new Paragraph({ bidirectional: rtl, children: [new TextRun({ text: r[c] || '', rightToLeft: rtl })] })] })) })) }));
+        kids.push(new Paragraph({ children: [] }));
+        return;
+      }
+      const head = b.type === 'heading', bullet = b.type === 'list_item';
+      kids.push(new Paragraph({
+        bidirectional: rtl, alignment: AL[b.align], spacing: { after: 140 },
+        heading: head ? HL[Math.min(2, Math.max(1, b.level || 1) - 1)] : undefined,
+        indent: bullet ? { start: 360 } : undefined,
+        children: (b.runs || []).map(r => new TextRun({ text: r.text, bold: r.bold || head, italics: r.italic, underline: r.underline ? {} : undefined, rightToLeft: rtl })),
+      }));
+    });
+  });
+  const hs = s => ({ run: { font: 'Arial', size: s, bold: true, color: '000000' }, paragraph: { spacing: { before: 240, after: 120 }, keepNext: true } });
+  return Packer.toBlob(new Document({
+    styles: { default: { document: { run: { font: 'Arial', size: 26 } }, heading1: hs(36), heading2: hs(30), heading3: hs(28) } },
+    sections: [{ children: kids }],
+  }));
+}
+async function download() {
+  const blob = await buildDocx(), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = (files[0]?.name.replace(/\.[^.]+$/, '') || 'output') + '.docx';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+$('#dl').onclick = download;
+</script>
+</body>
+</html>
