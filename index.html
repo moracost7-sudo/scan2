@@ -124,7 +124,7 @@ async function transcribe(b64) {
     if (r.status === 401) { clearPw(); throw new Error('كلمة السر غلط، أعد المحاولة'); }
     if (r.status === 429 && t === 4) throw Object.assign(new Error('الحد المجاني خلص'), { credit: true });
     if (![429, 502, 503, 504, 529].includes(r.status) || t === 4) throw new Error(j.error || 'خطأ ' + r.status);
-    await new Promise(s => setTimeout(s, (r.status === 429 ? 8000 : 1500) * (t + 1)));
+    await new Promise(s => setTimeout(s, ([429, 503, 529].includes(r.status) ? 8000 : 1500) * (t + 1)));
   }
 }
 
